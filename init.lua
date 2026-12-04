@@ -51,8 +51,7 @@ local function icon(color)
   )
   local image = canvas:imageFromCanvas()
   canvas:delete()
-  -- A template image follows the light or dark menu bar, but ignores the color.
-  return image:template(color == nil)
+  return image
 end
 
 -- Lid sleep can only be turned off with pmset, which needs the sudoers rule
@@ -85,7 +84,9 @@ local function setMode(index)
   end
   hs.caffeinate.set("systemIdle", index > 1)
   current = index
-  bar:setIcon(icon(mode.color))
+  -- A template image follows the light or dark menu bar, but ignores the color.
+  -- setIcon makes every image a template unless told not to.
+  bar:setIcon(icon(mode.color), mode.color == nil)
   bar:setTooltip(mode.title)
   return true
 end
