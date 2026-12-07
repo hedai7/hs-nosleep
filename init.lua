@@ -7,7 +7,7 @@ local minBattery = 20
 local modes = {
   { title = "Normal" },
   { title = "No sleep while lid open", color = { red = 0.6, green = 0.3, blue = 0.95 } },
-  { title = "No sleep with lid closed", color = { red = 0.95, green = 0.2, blue = 0.2 }, lidClosed = true },
+  { title = "No sleep", color = { red = 0.95, green = 0.2, blue = 0.2 }, lidClosed = true },
 }
 
 local bar = hs.menubar.new()
@@ -82,7 +82,8 @@ local function setMode(index)
     notify("pmset failed, is the sudoers rule installed?")
     return false
   end
-  hs.caffeinate.set("systemIdle", index > 1)
+  -- Lid sleep off stops idle sleep too, so only the lid open mode needs this.
+  hs.caffeinate.set("systemIdle", index == 2)
   current = index
   -- A template image follows the light or dark menu bar, but ignores the color.
   -- setIcon makes every image a template unless told not to.
