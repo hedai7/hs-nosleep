@@ -91,9 +91,11 @@ local function setMode(index)
   return true
 end
 
-bar:setMenu(function(modifiers)
+bar:setMenu(function()
+  -- The modifiers hs.menubar passes come from the last event Hammerspoon saw,
+  -- which on the first click is an older one, so read the keys directly.
   -- Returning an empty menu shows nothing, so a plain click only switches mode.
-  if not modifiers.alt then
+  if not hs.eventtap.checkKeyboardModifiers().alt then
     -- Go on to Normal if the next mode is refused, so clicks never get stuck.
     if not setMode(current % #modes + 1) then
       setMode(1)
