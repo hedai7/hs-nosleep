@@ -61,12 +61,27 @@ local function setLidSleep(disabled)
   return ok
 end
 
+local function lidSleepDisabled()
+  return hs.execute("/usr/bin/pmset -g"):match("SleepDisabled%s+1") ~= nil
+end
+
 local function notify(text)
   hs.notify.new({ title = "Sleep mode", informativeText = text }):send()
 end
 
 local function lowBattery()
   return hs.battery.powerSource() == "Battery Power" and hs.battery.percentage() < minBattery
+end
+
+local function show(index)
+  local mode = modes[index]
+  -- Lid sleep off stops idle sleep too, so only the lid open mode needs this.
+  hs.caffeinate.set("systemIdle", index == 2)
+  current = index
+  -- A template image follows the light or dark menu bar, but ignores the color.
+  -- setIcon makes every image a template unless told not to.
+  bar:setIcon(icon(mode.color), mode.color == nil)
+  bar:setTooltip(mode.title)
 end
 
 -- Returns false if the mode was refused.
@@ -82,20 +97,34 @@ local function setMode(index)
     notify("pmset failed, is the sudoers rule installed?")
     return false
   end
-  -- Lid sleep off stops idle sleep too, so only the lid open mode needs this.
-  hs.caffeinate.set("systemIdle", index == 2)
-  current = index
-  -- A template image follows the light or dark menu bar, but ignores the color.
-  -- setIcon makes every image a template unless told not to.
-  bar:setIcon(icon(mode.color), mode.color == nil)
-  bar:setTooltip(mode.title)
+  show(index)
   return true
+end
+
+local function checkBattery()
+  if modes[current].lidClosed and lowBattery() then
+    setMode(1)
+    notify("Battery below " .. minBattery .. "%, back to normal sleep")
+  end
+end
+
+-- Follow lid sleep changes made with pmset by hand, so the icon and the
+-- battery check match what the Mac does.
+local function sync()
+  local disabled = lidSleepDisabled()
+  if disabled and not modes[current].lidClosed then
+    show(3)
+    checkBattery()
+  elseif not disabled and modes[current].lidClosed then
+    show(1)
+  end
 end
 
 bar:setMenu(function()
   -- The modifiers hs.menubar passes come from the last event Hammerspoon saw,
   -- which on the first click is an older one, so read the keys directly.
   -- Returning an empty menu shows nothing, so a plain click only switches mode.
+  sync()
   if not hs.eventtap.checkKeyboardModifiers().alt then
     -- Go on to Normal if the next mode is refused, so clicks never get stuck.
     if not setMode(current % #modes + 1) then
@@ -122,13 +151,9 @@ hs.shutdownCallback = function()
 end
 setMode(1)
 
-local batteryWatcher = hs.battery.watcher.new(function()
-  if modes[current].lidClosed and lowBattery() then
-    setMode(1)
-    notify("Battery below " .. minBattery .. "%, back to normal sleep")
-  end
-end)
+local batteryWatcher = hs.battery.watcher.new(checkBattery)
 batteryWatcher:start()
+local syncTimer = hs.timer.doEvery(5, sync)
 
 -- Returned so the caller keeps a reference and nothing is garbage collected.
-return { bar = bar, batteryWatcher = batteryWatcher }
+return { bar = bar, batteryWatcher = batteryWatcher, syncTimer = syncTimer }
