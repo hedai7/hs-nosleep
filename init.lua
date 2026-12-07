@@ -3,6 +3,8 @@
 local pmset = "sudo -n /usr/bin/pmset -a disablesleep "
 -- With lid sleep off, a Mac in a bag would run until the battery is empty.
 local minBattery = 20
+-- A closed lid blocks the keyboard vents, so a Mac under load can overheat.
+local thermalCheckSeconds = 30
 
 local modes = {
   { title = "Normal" },
@@ -73,6 +75,10 @@ local function lowBattery()
   return hs.battery.powerSource() == "Battery Power" and hs.battery.percentage() < minBattery
 end
 
+local function overheated()
+  return hs.host.thermalState() == "critical"
+end
+
 local function show(index)
   local mode = modes[index]
   -- Lid sleep off stops idle sleep too, so only the lid open mode needs this.
@@ -89,6 +95,10 @@ local function setMode(index)
   local mode = modes[index]
   if mode.lidClosed and lowBattery() then
     notify("Battery below " .. minBattery .. "%, lid sleep stays on")
+    return false
+  end
+  if mode.lidClosed and overheated() then
+    notify("Thermal state critical, lid sleep stays on")
     return false
   end
   -- Only the lid closed mode needs pmset to work. A failed reset is harmless,
@@ -155,5 +165,13 @@ local batteryWatcher = hs.battery.watcher.new(checkBattery)
 batteryWatcher:start()
 local syncTimer = hs.timer.doEvery(5, sync)
 
+-- Hammerspoon has no thermal state watcher, so poll.
+local thermalWatcher = hs.timer.doEvery(thermalCheckSeconds, function()
+  if modes[current].lidClosed and overheated() then
+    setMode(1)
+    notify("Thermal state critical, back to normal sleep")
+  end
+end)
+
 -- Returned so the caller keeps a reference and nothing is garbage collected.
-return { bar = bar, batteryWatcher = batteryWatcher, syncTimer = syncTimer }
+return { bar = bar, batteryWatcher = batteryWatcher, syncTimer = syncTimer, thermalWatcher = thermalWatcher }
