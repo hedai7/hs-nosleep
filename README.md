@@ -10,7 +10,7 @@ A click moves to the next mode. An option-click shows all modes.
 
 In **No sleep** mode, NoSleep keeps the Mac safe:
 
-- It locks the screen when you close the lid.
+- It locks the screen when you close the lid, unless an external screen is connected. It also locks when you unplug the last external screen with the lid closed. Virtual displays, such as BetterDisplay dummies, count as external.
 - It turns lid sleep back on when the battery drops below 20 %.
 - It turns lid sleep back on when the thermal state is critical. A closed lid blocks the keyboard vents.
 - It turns lid sleep back on when Hammerspoon quits.

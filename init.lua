@@ -97,11 +97,29 @@ end
 
 -- macOS has no lid event, so poll the clamshell state while lid sleep is off.
 -- ioreg takes about 10 ms.
-local lidWasClosed = false
+local wasUnattended = false
 
 local function lidClosed()
   local output = hs.execute("/usr/sbin/ioreg -r -k AppleClamshellState -d 1")
   return output:find('"AppleClamshellState" = Yes') ~= nil
+end
+
+-- Matches the English name of the built-in display. A screen with no name
+-- counts as built-in, so a failed check still locks. A virtual display, such
+-- as a BetterDisplay dummy, counts as external and stops the lock.
+local function externalScreen()
+  for _, screen in ipairs(hs.screen.allScreens()) do
+    local name = screen:name()
+    if name and not name:find("Built%-in") then
+      return true
+    end
+  end
+  return false
+end
+
+-- Lid closed and no external screen: nobody can see or use the session.
+local function unattended()
+  return lidClosed() and not externalScreen()
 end
 
 local function lowBattery()
@@ -117,7 +135,7 @@ local function show(index)
   -- Lid sleep off stops idle sleep too, so only the lid open mode needs this.
   hs.caffeinate.set("systemIdle", index == 2)
   if mode.lidClosed then
-    lidWasClosed = lidClosed()
+    wasUnattended = unattended()
     lidWatcher:start()
   else
     lidWatcher:stop()
@@ -205,12 +223,14 @@ function obj:start()
   bar:setMenu(menu)
 
   -- With lid sleep off, closing the lid leaves the session unlocked, so lock it.
+  -- Not with an external screen, which keeps the session in use. Unplugging
+  -- that screen later with the lid closed locks too.
   lidWatcher = hs.timer.new(2, function()
-    local closed = lidClosed()
-    if closed and not lidWasClosed then
+    local now = unattended()
+    if now and not wasUnattended then
       hs.caffeinate.lockScreen()
     end
-    lidWasClosed = closed
+    wasUnattended = now
   end)
 
   -- Lid sleep stays off after a quit or crash, so reset it on both ends.
