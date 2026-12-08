@@ -1,10 +1,29 @@
--- Menu bar switch between three sleep modes. A click moves to the next mode,
--- an option-click shows all modes.
+--- === NoSleep ===
+---
+--- Menu bar switch between three sleep modes. A click moves to the next mode,
+--- an option-click shows all modes.
+local obj = {}
+obj.__index = obj
+
+obj.name = "NoSleep"
+obj.version = "1.0"
+obj.author = "Ivan Héda"
+obj.homepage = "https://github.com/hedai7/hs-nosleep"
+obj.license = "MIT - https://opensource.org/licenses/MIT"
+
+--- NoSleep.minBattery
+--- Variable
+--- Battery percentage below which lid sleep turns back on. With lid sleep off,
+--- a Mac in a bag would run until the battery is empty.
+obj.minBattery = 20
+
+--- NoSleep.thermalCheckSeconds
+--- Variable
+--- How often to check the thermal state. A closed lid blocks the keyboard
+--- vents, so a Mac under load can overheat.
+obj.thermalCheckSeconds = 30
+
 local pmset = "sudo -n /usr/bin/pmset -a disablesleep "
--- With lid sleep off, a Mac in a bag would run until the battery is empty.
-local minBattery = 20
--- A closed lid blocks the keyboard vents, so a Mac under load can overheat.
-local thermalCheckSeconds = 30
 
 local modes = {
   { title = "Normal" },
@@ -12,8 +31,13 @@ local modes = {
   { title = "No sleep", color = { red = 0.95, green = 0.2, blue = 0.2 }, lidClosed = true },
 }
 
-local bar = hs.menubar.new()
+local bar
 local current
+local lidWatcher
+local batteryWatcher
+local syncTimer
+local thermalWatcher
+local previousShutdownCallback
 
 local function icon(color)
   local canvas = hs.canvas.new({ x = 0, y = 0, w = 18, h = 18 })
@@ -57,7 +81,7 @@ local function icon(color)
 end
 
 -- Lid sleep can only be turned off with pmset, which needs the sudoers rule
--- that the playbook installs.
+-- from the README.
 local function setLidSleep(disabled)
   local _, ok = hs.execute(pmset .. (disabled and "1" or "0"))
   return ok
@@ -80,17 +104,8 @@ local function lidClosed()
   return output:find('"AppleClamshellState" = Yes') ~= nil
 end
 
--- With lid sleep off, closing the lid leaves the session unlocked, so lock it.
-local lidWatcher = hs.timer.new(2, function()
-  local closed = lidClosed()
-  if closed and not lidWasClosed then
-    hs.caffeinate.lockScreen()
-  end
-  lidWasClosed = closed
-end)
-
 local function lowBattery()
-  return hs.battery.powerSource() == "Battery Power" and hs.battery.percentage() < minBattery
+  return hs.battery.powerSource() == "Battery Power" and hs.battery.percentage() < obj.minBattery
 end
 
 local function overheated()
@@ -118,7 +133,7 @@ end
 local function setMode(index)
   local mode = modes[index]
   if mode.lidClosed and lowBattery() then
-    notify("Battery below " .. minBattery .. "%, lid sleep stays on")
+    notify("Battery below " .. obj.minBattery .. "%, lid sleep stays on")
     return false
   end
   if mode.lidClosed and overheated() then
@@ -138,7 +153,7 @@ end
 local function checkBattery()
   if modes[current].lidClosed and lowBattery() then
     setMode(1)
-    notify("Battery below " .. minBattery .. "%, back to normal sleep")
+    notify("Battery below " .. obj.minBattery .. "%, back to normal sleep")
   end
 end
 
@@ -154,7 +169,7 @@ local function sync()
   end
 end
 
-bar:setMenu(function()
+local function menu()
   -- The modifiers hs.menubar passes come from the last event Hammerspoon saw,
   -- which on the first click is an older one, so read the keys directly.
   -- Returning an empty menu shows nothing, so a plain click only switches mode.
@@ -177,31 +192,66 @@ bar:setMenu(function()
     })
   end
   return items
-end)
-
--- Lid sleep stays off after a quit or crash, so reset it on both ends.
-hs.shutdownCallback = function()
-  setLidSleep(false)
 end
-setMode(1)
 
-local batteryWatcher = hs.battery.watcher.new(checkBattery)
-batteryWatcher:start()
-local syncTimer = hs.timer.doEvery(5, sync)
-
--- Hammerspoon has no thermal state watcher, so poll.
-local thermalWatcher = hs.timer.doEvery(thermalCheckSeconds, function()
-  if modes[current].lidClosed and overheated() then
-    setMode(1)
-    notify("Thermal state critical, back to normal sleep")
+--- NoSleep:start()
+--- Method
+--- Adds the menu bar switch in Normal mode.
+function obj:start()
+  if bar then
+    return self
   end
-end)
+  bar = hs.menubar.new()
+  bar:setMenu(menu)
 
--- Returned so the caller keeps a reference and nothing is garbage collected.
-return {
-  bar = bar,
-  batteryWatcher = batteryWatcher,
-  syncTimer = syncTimer,
-  thermalWatcher = thermalWatcher,
-  lidWatcher = lidWatcher,
-}
+  -- With lid sleep off, closing the lid leaves the session unlocked, so lock it.
+  lidWatcher = hs.timer.new(2, function()
+    local closed = lidClosed()
+    if closed and not lidWasClosed then
+      hs.caffeinate.lockScreen()
+    end
+    lidWasClosed = closed
+  end)
+
+  -- Lid sleep stays off after a quit or crash, so reset it on both ends.
+  previousShutdownCallback = hs.shutdownCallback
+  hs.shutdownCallback = function()
+    setLidSleep(false)
+    if previousShutdownCallback then
+      previousShutdownCallback()
+    end
+  end
+  setMode(1)
+
+  batteryWatcher = hs.battery.watcher.new(checkBattery):start()
+  syncTimer = hs.timer.doEvery(5, sync)
+  -- Hammerspoon has no thermal state watcher, so poll.
+  thermalWatcher = hs.timer.doEvery(self.thermalCheckSeconds, function()
+    if modes[current].lidClosed and overheated() then
+      setMode(1)
+      notify("Thermal state critical, back to normal sleep")
+    end
+  end)
+  return self
+end
+
+--- NoSleep:stop()
+--- Method
+--- Turns lid sleep back on and removes the menu bar switch.
+function obj:stop()
+  if not bar then
+    return self
+  end
+  setLidSleep(false)
+  hs.caffeinate.set("systemIdle", false)
+  lidWatcher:stop()
+  batteryWatcher:stop()
+  syncTimer:stop()
+  thermalWatcher:stop()
+  hs.shutdownCallback = previousShutdownCallback
+  bar:delete()
+  bar = nil
+  return self
+end
+
+return obj
