@@ -71,6 +71,24 @@ local function notify(text)
   hs.notify.new({ title = "Sleep mode", informativeText = text }):send()
 end
 
+-- macOS has no lid event, so poll the clamshell state while lid sleep is off.
+-- ioreg takes about 10 ms.
+local lidWasClosed = false
+
+local function lidClosed()
+  local output = hs.execute("/usr/sbin/ioreg -r -k AppleClamshellState -d 1")
+  return output:find('"AppleClamshellState" = Yes') ~= nil
+end
+
+-- With lid sleep off, closing the lid leaves the session unlocked, so lock it.
+local lidWatcher = hs.timer.new(2, function()
+  local closed = lidClosed()
+  if closed and not lidWasClosed then
+    hs.caffeinate.lockScreen()
+  end
+  lidWasClosed = closed
+end)
+
 local function lowBattery()
   return hs.battery.powerSource() == "Battery Power" and hs.battery.percentage() < minBattery
 end
@@ -83,6 +101,12 @@ local function show(index)
   local mode = modes[index]
   -- Lid sleep off stops idle sleep too, so only the lid open mode needs this.
   hs.caffeinate.set("systemIdle", index == 2)
+  if mode.lidClosed then
+    lidWasClosed = lidClosed()
+    lidWatcher:start()
+  else
+    lidWatcher:stop()
+  end
   current = index
   -- A template image follows the light or dark menu bar, but ignores the color.
   -- setIcon makes every image a template unless told not to.
@@ -174,4 +198,10 @@ local thermalWatcher = hs.timer.doEvery(thermalCheckSeconds, function()
 end)
 
 -- Returned so the caller keeps a reference and nothing is garbage collected.
-return { bar = bar, batteryWatcher = batteryWatcher, syncTimer = syncTimer, thermalWatcher = thermalWatcher }
+return {
+  bar = bar,
+  batteryWatcher = batteryWatcher,
+  syncTimer = syncTimer,
+  thermalWatcher = thermalWatcher,
+  lidWatcher = lidWatcher,
+}
